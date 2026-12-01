@@ -178,6 +178,15 @@ public static class DshFileAssociations {
       ? null
       : PngFromIconSource(id, 0);
   }
+  // A stale registration (an application uninstalled without removing its Applications
+  // entry) still enumerates, but its metadata reads fail with E_FAIL. Skipping only the
+  // unreadable handler keeps the remaining applications usable.
+  static bool TryRead(IHandler handler, out string id, out string name) {
+    id = null; name = null;
+    try { handler.GetName(out id); } catch (Exception) { return false; }
+    try { handler.GetUIName(out name); } catch (Exception) { name = id; }
+    return true;
+  }
   static void Visit(string path, Action<IHandler> visit) {
     var extension = Path.GetExtension(path);
     if (extension.Length == 0) return;
@@ -201,7 +210,7 @@ public static class DshFileAssociations {
     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     Visit(path, delegate(IHandler handler) {
       string id, name;
-      handler.GetName(out id); handler.GetUIName(out name);
+      if (!TryRead(handler, out id, out name)) return;
       if (!seen.Add(id)) return;
       apps.Add(new Application { id = id, name = name, icon = IconData(handler, id),
         @default = String.Equals(id, executable, StringComparison.OrdinalIgnoreCase) || String.Equals(id, appId, StringComparison.OrdinalIgnoreCase) });
@@ -214,7 +223,8 @@ public static class DshFileAssociations {
   static void OpenRegistered(string path, string application) {
     bool opened = false;
     Visit(path, delegate(IHandler handler) {
-      string id; handler.GetName(out id);
+      string id;
+      try { handler.GetName(out id); } catch (Exception) { return; }
       if (opened || !String.Equals(id, application, StringComparison.OrdinalIgnoreCase)) return;
       var iid = typeof(IShellItem).GUID;
       IShellItem item;

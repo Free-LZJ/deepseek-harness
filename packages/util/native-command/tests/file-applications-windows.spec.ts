@@ -112,3 +112,30 @@ $key.SetValue('${extension}', ''); $key.Dispose()
     }
   }, { timeout: task.timeout })
 })
+
+it.skipIf(process.platform !== 'win32')('keeps the remaining handlers when one registration is stale', async ({ signal }) => {
+  const suffix = randomUUID().replaceAll('-', '')
+  const appName = `dsh-stale-${suffix}.exe`
+  const missing = join(tmpdir(), `dsh-missing-${suffix}.exe`)
+  const target = join(tmpdir(), `dsh-stale-${suffix}.txt`)
+  const runScript = async (source: string): Promise<void> => {
+    await runNativeCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')], signal, 'hidden')
+  }
+  await writeFile(target, 'test')
+  try {
+    // A registration whose executable was uninstalled keeps enumerating, but reading its metadata fails.
+    await runScript(`$ErrorActionPreference = 'Stop'
+$root = [Microsoft.Win32.Registry]::CurrentUser
+$key = $root.CreateSubKey('Software\\Classes\\Applications\\${appName}\\shell\\open\\command')
+$key.SetValue('', ${literal(`"${missing}" "%1"`)}); $key.Dispose()
+`)
+    const applications = await nativeFileApplications(target, signal)
+    expect(applications.map(app => app.id.toLowerCase())).not.toContain(missing.toLowerCase())
+  } finally {
+    await runScript(`$ErrorActionPreference = 'SilentlyContinue'
+$root = [Microsoft.Win32.Registry]::CurrentUser
+$root.DeleteSubKeyTree('Software\\Classes\\Applications\\${appName}', $false)
+`).catch(() => undefined)
+    await rm(target, { force: true })
+  }
+})
